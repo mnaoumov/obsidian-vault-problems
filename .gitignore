@@ -21,9 +21,10 @@ data.json
 # Exclude macOS Finder (System Explorer) View States
 .DS_Store
 
-# Build output
 dist
-coverage
 .env
+
 /tsconfig.tsbuildinfo
-styles.css
+
+.claude/settings.local.json
+coverage

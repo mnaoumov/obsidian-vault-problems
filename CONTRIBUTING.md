@@ -23,53 +23,63 @@ npm install
 
 ## Development Workflow
 
-### Dev Mode
-
-```bash
-npm run dev
-```
-
-Copy `dist/main.js`, `dist/manifest.json`, and `dist/styles.css` to your vault's `.obsidian/plugins/vault-problems/` directory, or set the `OBSIDIAN_CONFIG_FOLDER` variable in `.env` to auto-copy on build.
-
 ### Build
 
 ```bash
 npm run build
 ```
 
-### Available Scripts
+### Dev Mode
 
-- `npm run dev` — Build in watch mode for development
-- `npm run build` — Production build
-- `npm run version` — Bump version and update `manifest.json` / `versions.json`
-- `npm run gate` — Run every check the release runs (format, spelling, Markdown, build, lint, tests), before committing
-- `npm run lint` — Run linter
-- `npm run format` — Format code
-- `npm run spellcheck` — Check spelling
-- `npm run lint:md` — Lint Markdown files
-- `npm test` — Run tests (unit tests run against [`obsidian-test-mocks`](https://www.npmjs.com/package/obsidian-test-mocks); `.svelte` / `.vue` components are stubbed, so render them in an integration test instead)
-- `npm run commit` — Commit with a guided Conventional Commits prompt
+```bash
+npm run dev
+```
 
-## Demo vault
+### Commit
 
-`demo-vault/` is this plugin's documentation: a real Obsidian vault whose notes explain each feature and demonstrate it with `code-button`s that run TypeScript through [CodeScript Toolkit](https://github.com/mnaoumov/obsidian-codescript-toolkit). `npm run version` archives it into the `GitHub` release, injecting the freshly built plugin and the `demo-vault-helper` bootstrap plugin into the archived copy — so nothing plugin-related is committed under `demo-vault/.obsidian/plugins/`.
+This project uses [Conventional Commits](https://www.conventionalcommits.org/). Use the interactive commit prompt:
 
-When you add a user-facing feature, add or update its note in the same change.
+```bash
+npm run commit
+```
 
-### One-time setup before the button suite can run
+### Lint
 
-`npm run test:integration:demo-vault` opens a copy of `demo-vault/` in a real Obsidian and clicks every button in it. It needs the `CodeScript Toolkit` binary, which it copies out of your own `demo-vault/` to keep the run hermetic. Open `demo-vault/` in Obsidian once and let `demo-vault-helper` install `CodeScript Toolkit`; the installed copy is gitignored, so each machine does this for itself. Until then the suite fails with a message telling you exactly this.
+```bash
+npm run lint
+npm run lint:fix
+```
 
-### Checking the vault
+### Format
 
-- `npm run test:integration:no-app` — the coverage suite. Reads the notes without launching Obsidian and enforces the authoring rules: an `# H1` and a prose opener per note, Markdown links rather than wikilinks, no `[Docs]` line, every note reachable from `00 Start.md`.
-- `npm run test:integration:demo-vault` — the button suite. A button fails at click time, so this is the only gate that can catch a broken one.
+```bash
+npm run format:check
+npm run format
+```
 
-## Configuration
+### Spellcheck
 
-This project was scaffolded with [`create-obsidian-plugin`](https://github.com/mnaoumov/create-obsidian-plugin). Run `npx @mnaoumov/create-obsidian-plugin` again in the project directory to update configuration.
+```bash
+npm run spellcheck
+```
+
+### Test
+
+```bash
+npm run test
+npm run test:coverage
+```
+
+### Branch Gate
+
+Before you open a pull request, run the branch gate. It is the release preflight itself, so it catches the checks that `lint` and `test` do not reach - and catches them in seconds rather than at release time:
+
+```bash
+npm run gate
+```
 
 ## Pull Requests
 
-- Ensure the checks the project defines above still pass.
+- Base your PR on the `main` branch.
+- Ensure the branch gate passes (`npm run gate`).
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for your commit messages.

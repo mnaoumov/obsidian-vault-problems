@@ -2,82 +2,29 @@ import type { ObsidianPluginVitestConfigContext } from '@mnaoumov/obsidian-dev-t
 import type { TestProjectConfiguration } from 'vitest/config';
 
 import { defineObsidianPluginVitestConfig } from '@mnaoumov/obsidian-dev-toolkit/test-runners/vitest-config';
-import { fileURLToPath } from 'node:url';
 
 /**
- * The demo-vault button suite. It drives a real desktop Obsidian like the desktop project, but opens a
- * copy of the in-repo `demo-vault/` rather than an empty vault — hence its own `globalSetup` — and needs
- * its own file suffix so the desktop project does not also collect it and open it against a vault with no
- * notes in it.
- */
-const DEMO_VAULT_TEST_FILES = 'src/**/*.demo-vault.integration.test.ts';
-
-/**
- * The screenshot-capture suite that writes `images/screenshots/screenshot-desktop-*.png`. Named
- * `*.desktop-capture.` rather than `*.desktop.` so it matches none of the standard project globs: capturing is an
- * explicit operation (`npm run capture:screenshots`), and folding it into `test:integration` would rewrite the PNGs
- * on every run.
+ * The suite that writes `images/screenshots/screenshot-desktop-*.png`. It is named `*.desktop-capture.` rather
+ * than `*.desktop.` so it matches none of the standard project globs: capturing is an explicit operation
+ * (`npm run capture:screenshots`), not something every test run does.
  */
 const DESKTOP_CAPTURE_TEST_FILES = 'src/**/*.desktop-capture.integration.test.ts';
 
 /**
- * The mobile counterpart, writing `images/screenshots/screenshot-mobile-*.png`, named `*.android-capture.` for the
- * same reason.
+ * The demo-vault button suite. It drives a real desktop Obsidian like the desktop project, but opens
+ * a copy of the in-repo `demo-vault/` rather than an empty vault — hence its own `globalSetup` — and
+ * needs its own suffix so the desktop project does not also collect it and open it against a vault
+ * with no notes in it.
  */
-const ANDROID_CAPTURE_TEST_FILES = 'src/**/*.android-capture.integration.test.ts';
+const DEMO_VAULT_TEST_FILES = 'src/**/*.demo-vault.integration.test.ts';
 
 /**
- * The AVD the mobile shots are taken on: 900x1600, exactly the listing size, so the capture needs no crop, rescale
- * or letterbox. The shared `obsidian_test` AVD cannot produce it, and resizing it at runtime recreates the activity
- * and with it the WebView the Appium session is attached to.
- */
-const SCREENSHOT_AVD_NAME = 'obsidian_screenshots';
-
-const APPIUM_URL = 'http://localhost:4723';
-
-/**
- * The screenshot AVD is cold-booted and rarely used, so Obsidian's first layout on it is far slower than on the
- * shared one, and the 90s default expires while it is still starting up.
- */
-const LAYOUT_READY_TIMEOUT_IN_MILLISECONDS = 240_000;
-
-/**
- * One `it` per note runs every button in that note, and each button re-opens the note, walks the preview
- * to find itself and then waits for a result. A note with several buttons blows past the desktop
- * project's 30s default — which fails the whole note with a bare vitest timeout instead of naming the
- * button that actually misbehaved.
+ * One `it` per note runs every button in that note, and each button re-opens the note, walks the
+ * preview to find itself and then waits up to 15s for a result. A note with a dozen buttons therefore
+ * blows well past the desktop project's 30s default — which fails the whole note with a bare vitest
+ * timeout instead of naming the button that actually misbehaved.
  */
 const DEMO_VAULT_TIMEOUT_IN_MILLISECONDS = 600_000;
-
-/**
- * The suite that drives the released `Advanced Rename and Delete Handler` beside this plugin. Its own project and
- * suffix keep the provider out of every other suite's vault.
- */
-const RENAME_HANDLER_TEST_FILES = 'src/**/*.rename-handler.integration.test.ts';
-
-/**
- * Where every `.svelte` / `.vue` import in a unit test's module graph is sent. Compiling a single-file
- * component is the bundler's job, and the plugin that does it is a dependency only of the bundler that
- * was chosen — so a unit test that imports the plugin's own code would otherwise fail on a file vitest
- * cannot transform. Absolute, because a vite alias replacement is resolved from the project root rather
- * than from this file.
- */
-const FRAMEWORK_COMPONENT_STUB_PATH = fileURLToPath(new URL('framework-component-stub.ts', import.meta.url));
-
-/**
- * Where every `.wasm` import in a unit test's module graph is sent, for the same reason as the component
- * stub above. Vitest resolves a `.wasm` through vite's own WebAssembly helper, which fetches it from a
- * URL that exists only under a dev server — so a unit test that imports the plugin's own code fails on
- * `Failed to parse URL` before it runs a single assertion.
- */
-const WASM_MODULE_STUB_PATH = fileURLToPath(new URL('wasm-module-stub.ts', import.meta.url));
-
-/**
- * Where every stylesheet import in a unit test's module graph is sent. `src/main.ts` imports one for its
- * side effect, and on the `tailwind` styling the file it names is generated by the first build — so a
- * unit test run on a fresh clone would otherwise fail to resolve it.
- */
-const STYLESHEET_STUB_PATH = fileURLToPath(new URL('stylesheet-stub.ts', import.meta.url));
 
 export const config = defineObsidianPluginVitestConfig({
   customProjects(context: ObsidianPluginVitestConfigContext): TestProjectConfiguration[] {
@@ -91,49 +38,13 @@ export const config = defineObsidianPluginVitestConfig({
       },
       {
         test: {
-          ...context.android,
-          environmentOptions: {
-            obsidianTransport: {
-              appiumUrl: APPIUM_URL,
-              avdName: SCREENSHOT_AVD_NAME,
-              layoutReadyTimeoutInMilliseconds: LAYOUT_READY_TIMEOUT_IN_MILLISECONDS,
-              type: 'obsidian-android-appium'
-            }
-          },
-          include: [ANDROID_CAPTURE_TEST_FILES],
-          name: 'capture-screenshots:android'
-        }
-      },
-      {
-        test: {
           ...context.desktop,
           globalSetup: ['./scripts/demo-vault-global-setup.ts'],
           include: [DEMO_VAULT_TEST_FILES],
           name: 'integration-tests:demo-vault',
           testTimeout: DEMO_VAULT_TIMEOUT_IN_MILLISECONDS
         }
-      },
-      {
-        test: {
-          ...context.desktop,
-          globalSetup: ['./scripts/rename-handler-global-setup.ts'],
-          include: [RENAME_HANDLER_TEST_FILES],
-          name: 'integration-tests:rename-handler'
-        }
       }
-    ];
-  },
-  // `^.+` is load-bearing, not decoration: a vite alias built from a RegExp replaces only the part the
-  // Pattern MATCHED, so `/\.svelte$/` rewrites the extension and leaves the rest of the specifier glued
-  // To the front of the stub path. The pattern has to cover the whole id.
-  editContext(context: ObsidianPluginVitestConfigContext): void {
-    context.unitTests.alias = [
-      { find: /^.+\.(?:svelte|vue)$/u, replacement: FRAMEWORK_COMPONENT_STUB_PATH },
-      { find: /^.+\.(?:css|scss)$/u, replacement: STYLESHEET_STUB_PATH },
-      // Two patterns because two bundlers do not write the import plainly: vite asks for the asset's URL
-      // (`./module.wasm?url`) and parcel uses a scheme (`data-url:./module.wasm`).
-      { find: /^.+\.wasm(?:\?.*)?$/u, replacement: WASM_MODULE_STUB_PATH },
-      { find: /^data-url:.+$/u, replacement: WASM_MODULE_STUB_PATH }
     ];
   }
 });

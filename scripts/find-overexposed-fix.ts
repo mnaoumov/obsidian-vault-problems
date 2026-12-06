@@ -12,7 +12,7 @@ import { parseArgs } from 'node:util';
 const [, , ...$arguments] = process.argv;
 
 const { values } = parseArgs({
-  // eslint-disable-next-line unicorn/name-replacements -- `args` is `node:util`'s own option name.
+  // eslint-disable-next-line unicorn/name-replacements -- `args` is a `node:util` `parseArgs` option name.
   args: $arguments,
   options: {
     force: { type: 'boolean' }

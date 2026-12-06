@@ -10,26 +10,27 @@
     "inlineSources": true,
     "lib": [
       "DOM",
-      "es2022"
+      "ES2022"
     ],
+    "libReplacement": true,
     "module": "node16",
     "moduleResolution": "node16",
     "noEmit": true,
     "skipLibCheck": true,
     "target": "es2022",
     "types": [
-      "node",
-      "@mnaoumov/obsidian-dev-toolkit/types/styles",
-      "@obsidian-typings/obsidian-public-latest"
+      "@obsidian-typings/obsidian-public-latest",
+      "@total-typescript/ts-reset",
+      "node"
     ],
     "verbatimModuleSyntax": true
   },
   "include": [
-    "./*.ts",
-    "./eslint.config.*ts",
+    "./commitlint.config.ts",
+    "./eslint.config.mts",
     "./scripts/**/*.ts",
     "./src/**/*.ts",
-    "./src/**/*.tsx"
+    "./vitest.config.ts"
   ],
   "references": [
     {
