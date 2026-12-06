@@ -1,29 +1,11 @@
 # Start here
 
-This vault demonstrates [Vault Problems](https://github.com/mnaoumov/obsidian-vault-problems/), live link analysis for [Obsidian](https://obsidian.md/).
+Welcome to the [Vault Problems](https://github.com/mnaoumov/obsidian-vault-problems/) demo vault.
 
-The engine records every note's links, embeds, frontmatter links and reference-style links. When a note, heading, block or attachment stops resolving after an edit, it reports the new break immediately.
+**`Vault Problems` no longer does anything but point to its successor**, [Vault Caretaker](https://community.obsidian.md/plugins/vault-caretaker). Every check it used to run now lives there, and `Vault Caretaker` imports this plugin's settings on its first start. Since version 2.0.0 this plugin has one job: to ask you to install `Vault Caretaker`, and once that is enabled, to ask you to remove `Vault Problems` itself.
 
-## Your first minute
+**How to see it:** open [01 Successor suggestion](<./01 Successor suggestion.md>). The notice it describes already appeared when this vault opened.
 
-Open [01 Live links](<./01 Live links.md>) and press **Change the linked heading**. A notice names the link that just broke. Press **Restore the linked heading** to repair it.
+## Feature
 
-The `</>` toggle beside a code button reveals its code. Every button also states its manual equivalent, so you can reproduce the edit yourself.
-
-Then open [02 Automatic repairs](<./02 Automatic repairs.md>) to edit a heading or a block id, move a heading and block between notes, and undo the rewritten links. That walkthrough also demonstrates the **Automatically repair links** setting.
-
-Open [03 Problems](<./03 Problems.md>) for the live list, source navigation, quick fixes, filters and ignored paths.
-
-Open [04 Syntax checks](<./04 Syntax checks.md>) for frontmatter and Markdown mistakes that silently change a note's meaning.
-
-Open [05 HTML problems](<./05 HTML problems.md>) for HTML tags that Obsidian does not know or removes when it renders a note.
-
-Open [06 Path and attachment checks](<./06 Path and attachment checks.md>) for names a platform cannot store or a link cannot reach, and attachments kept outside their folder.
-
-Open [07 Check modes](<./07 Check modes.md>) to check one file, one folder or the entire vault when you ask, and to export the problems to a note.
-
-Open [08 Web addresses](<./08 Web addresses.md>) to check whether the websites your notes link to still open.
-
-## Materials
-
-The [source note](<./Materials/01 Live links/Source.md>) and [target note](<./Materials/01 Live links/Target.md>) supply the walkthrough's linked material.
+- [01 Successor suggestion](<./01 Successor suggestion.md>)

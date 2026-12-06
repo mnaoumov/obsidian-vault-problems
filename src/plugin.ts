@@ -1,574 +1,86 @@
-import type { StateField } from '@codemirror/state';
-import type { EditorView } from '@codemirror/view';
-import type { ReadonlyPluginSettings } from '@mnaoumov/obsidian-lib/components/plugin-settings-component';
-import type { ExternalAttachmentLinkMode } from '@mnaoumov/obsidian-lib/misplaced-attachment';
-import type { MarkdownFileInfo } from 'obsidian';
-
-import { OpenBugReportCommandHandler } from '@mnaoumov/obsidian-lib/command-handlers/open-bug-report-command-handler';
-import { OpenDemoVaultCommandHandler } from '@mnaoumov/obsidian-lib/command-handlers/open-demo-vault-command-handler';
-import { UndoBulkOperationCommandHandler } from '@mnaoumov/obsidian-lib/command-handlers/undo-bulk-operation-command-handler';
-import { registerAsyncEvent } from '@mnaoumov/obsidian-lib/components/async-events-component';
-import { BulkOperationCommitComponent } from '@mnaoumov/obsidian-lib/components/bulk-operation-commit-component';
 import { PluginSettingsTabComponent } from '@mnaoumov/obsidian-lib/components/plugin-settings-tab-component';
+import { PluginSuggestionComponent } from '@mnaoumov/obsidian-lib/components/plugin-suggestion-component';
 import { PluginDataHandler } from '@mnaoumov/obsidian-lib/data-handler';
-import {
-  getCurrentPathCompatibilityPlatform,
-  PATH_COMPATIBILITY_PLATFORMS,
-  PathCompatibilityPlatform
-} from '@mnaoumov/obsidian-lib/path-compatibility';
+import { appendCodeBlock } from '@mnaoumov/obsidian-lib/html-element';
 import { PluginBase } from '@mnaoumov/obsidian-lib/plugin/plugin';
 import { PluginEventSourceImpl } from '@mnaoumov/obsidian-lib/plugin/plugin-event-source';
-import { invokeAsyncSafely } from '@mnaoumov/typescript-lib/async';
-import {
-  castTo,
-  isDeepEqual
-} from '@mnaoumov/typescript-lib/object-utils';
-import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
-import { getDataAdapterEx } from '@obsidian-typings/obsidian-public-latest/implementations';
-import {
-  editorInfoField,
-  Menu
-} from 'obsidian';
 
-import type { CheckScope } from './check-scope.ts';
-import type { RangedLinkProblem } from './editor-problems.ts';
-import type { ExternalUrlCheckSettings } from './external-url-check-component.ts';
-import type { OriginalNamePreservation } from './incompatible-path-fixer.ts';
-import type { LinkProblem } from './link-model.ts';
-import type { PathRepairScope } from './problem-fixes.ts';
-import type { UnicodeNormalizationOutcome } from './unicode-name-normalizer.ts';
-import type {
-  VaultCheck,
-  VaultCheckerConstructorParams
-} from './vault-checker.ts';
-
-import { AutoRepairComponent } from './auto-repair-component.ts';
-import { VAULT_SCOPE } from './check-scope.ts';
-import {
-  CheckFileCommandHandler,
-  CheckFileInEditorCommandHandler,
-  CheckFolderCommandHandler,
-  CheckSelectedFolderCommandHandler,
-  CheckVaultCommandHandler,
-  ExportProblemsCommandHandler
-} from './command-handlers/check-command-handlers.ts';
-import { FixIncompatiblePathsCommandHandler } from './command-handlers/fix-incompatible-paths-command-handler.ts';
-import { CommunityPluginComponent } from './community-plugin-component.ts';
-import { EditorProblems } from './editor-problems.ts';
-import { ExternalUrlCheckComponent } from './external-url-check-component.ts';
-import { HtmlCheckComponent } from './html-check-component.ts';
-import { IncompatiblePathFixer } from './incompatible-path-fixer.ts';
-import { showIncompatiblePathReviewModal } from './incompatible-path-review-modal.ts';
-import { LinkEngineComponent } from './link-engine-component.ts';
-import { LinkEngine } from './link-engine.ts';
-import { MisplacedAttachmentComponent } from './misplaced-attachment-component.ts';
-import { PathCompatibilityComponent } from './path-compatibility-component.ts';
-import {
-  escapePathSettingsEntry,
-  PathRuleCache
-} from './path-rule-cache.ts';
 import { PluginSettingsComponent } from './plugin-settings-component.ts';
 import { PluginSettingsTab } from './plugin-settings-tab.ts';
+import { SettingsKeepingDataHandler } from './settings-keeping-data-handler.ts';
+import { SuccessorEnabledComponent } from './successor-enabled-component.ts';
 import {
-  CheckMode,
-  PluginSettings
-} from './plugin-settings.ts';
-import { groupProblems } from './problem-filter.ts';
-import { ProblemFixes } from './problem-fixes.ts';
-import { writeProblemReport } from './problem-report.ts';
-import {
-  PROBLEMS_VIEW_TYPE,
-  ProblemsView
-} from './problems-view.ts';
-import { RenameHandlerBatchComponent } from './rename-handler-batch-component.ts';
-import { showRepairNotice } from './repair-notice.ts';
-import { SyntaxCheckComponent } from './syntax-check-component.ts';
-import { VaultChecker } from './vault-checker.ts';
+  VAULT_CARETAKER_PLUGIN_ID,
+  VAULT_CARETAKER_PLUGIN_NAME
+} from './vault-caretaker.ts';
 
-const DEFAULT_SETTINGS: ReadonlyPluginSettings<PluginSettings> = new PluginSettings();
-const MILLISECONDS_PER_SECOND = 1000;
-const MILLISECONDS_PER_HOUR = 3_600_000;
-
-interface AppliedSettings {
-  readonly attachmentRules: readonly unknown[];
-  readonly checkMode: CheckMode;
-  readonly externalUrlRules: readonly unknown[];
-  readonly pathRules: readonly (boolean | number | string)[];
-}
-
-/**
-The components that judge the vault, which a mode change restarts.
-*/
-type CheckComponents = Pick<VaultCheckerConstructorParams, 'communityPluginComponent' | 'externalUrlCheckComponent' | 'htmlCheckComponent' | 'misplacedAttachmentComponent' | 'pathCompatibilityComponent' | 'syntaxCheckComponent'>;
-
+// The plugin's one job is to point to its successor. It used to check the vault for problems, and every part of
+// that is gone: `Vault Caretaker` carries it now, and imports this plugin's settings on its first start.
 export class Plugin extends PluginBase {
-  /**
-  The HTML checks, whose status the Problems view shows while HTML is not fully checked.
-  */
-  public htmlCheckComponent: HtmlCheckComponent | null = null;
-  /**
-  The shared diagnostics source used by views and editor extensions.
-  */
-  public linkEngine: LinkEngine | null = null;
-  public problemFixes: null | ProblemFixes = null;
-  /**
-  Owns the settings once the plugin has loaded.
-  */
-  public settingsComponent: null | PluginSettingsComponent = null;
-  /**
-  The last check the user ran, or `null` before the first since the check mode was chosen.
-  */
-  public get lastCheck(): null | VaultCheck {
-    return this.vaultChecker?.lastCheck ?? null;
-  }
-
-  /**
-  The current settings; the defaults until the plugin has loaded.
-  */
-  public get pluginSettings(): ReadonlyPluginSettings<PluginSettings> {
-    return this.settingsComponent?.settings ?? DEFAULT_SETTINGS;
-  }
-
-  private incompatiblePathFixer: IncompatiblePathFixer | null = null;
-  private readonly pathRuleCache = new PathRuleCache();
-  private readonly sharedPathRuleCache = new PathRuleCache();
-  private vaultChecker: null | VaultChecker = null;
-
-  /**
-  Adds one line to the web address ignore list, unless it is there already, and saves the settings.
-  */
-  public async addExternalUrlIgnorePattern(pattern: string): Promise<void> {
-    await this.settingsComponent?.editAndSave((settings) => {
-      if (!settings.externalUrlIgnorePatterns.includes(pattern)) {
-        settings.externalUrlIgnorePatterns = [...settings.externalUrlIgnorePatterns, pattern];
-      }
-    });
-  }
-
-  /**
-  Writes the problems the Problems view shows, or every problem not ignored when it is closed, to the report note.
-  */
-  public async exportProblems(): Promise<void> {
-    const { ignoredPaths, reportPath } = this.pluginSettings;
-    const shown = this.getProblemsView()?.getShown() ?? {
-      problems: [...groupProblems(this.getProblems(), { folder: '', ignoredPaths, kind: '' }).values()].flat(),
-      scope: VAULT_SCOPE
-    };
-    try {
-      await writeProblemReport({ app: this.app, createdAt: new Date(), problems: shown.problems, reportPath, scope: shown.scope });
-      await this.app.workspace.openLinkText(reportPath, '', true);
-    } catch (error) {
-      this.showProblemError(error);
-    }
-  }
-
-  /**
-  Renames every file and folder whose name an enabled platform cannot store, after a review.
-  */
-  public async fixIncompatiblePaths(): Promise<void> {
-    try {
-      await this.incompatiblePathFixer?.fix();
-    } catch (error) {
-      this.showProblemError(error);
-    }
-  }
-
-  /**
-  The web address check's settings as they apply now.
-  */
-  public getExternalUrlCheckSettings(): ExternalUrlCheckSettings {
-    const settings = this.pluginSettings;
-    return {
-      isEnabled: settings.isExternalUrlCheckEnabled,
-      options: {
-        cacheDurationInMilliseconds: settings.externalUrlCacheHours * MILLISECONDS_PER_HOUR,
-        ignorePatterns: settings.externalUrlIgnorePatterns,
-        timeoutInMilliseconds: settings.externalUrlTimeoutInSeconds * MILLISECONDS_PER_SECOND
-      },
-      severities: settings.externalUrlSeverities
-    };
-  }
-
-  /**
-  The path rules as they apply now, with `0` resolved to the running vault's root.
-  */
-  public getPathRepairScope(): PathRepairScope {
-    const settings = this.pluginSettings;
-    const platforms = settings.shouldCheckEveryPlatform ? [...PATH_COMPATIBILITY_PLATFORMS] : settings.pathCompatibilityPlatforms;
-    return {
-      forbiddenCharacterReplacement: settings.forbiddenCharacterReplacement,
-      forbiddenCharacterReplacements: this.pathRuleCache.getReplacements(settings.forbiddenCharacterReplacements),
-      isPathExcluded: this.pathRuleCache.getExclusion(settings.pathCompatibilityExcludePaths),
-      maxVaultRootPathLength: this.resolveMaxVaultRootPathLength(platforms),
-      platforms,
-      shouldNormalizeUnicodeNames: settings.shouldNormalizeUnicodeNames
-    };
-  }
-
-  public getProblems(): readonly import('./link-model.ts').LinkProblem[] {
-    return this.linkEngine?.getAllProblems() ?? [];
-  }
-
-  /**
-  Leaves one item out of the path checks for good: `Always keep` in the Fix incompatible paths review. The path is
-  escaped so a name holding `*`, `?`, `[` or `\` is not read as a glob.
-  */
-  public async keepPathCompatibilityPath(path: string): Promise<void> {
-    const entry = escapePathSettingsEntry(path);
-    await this.settingsComponent?.editAndSave((settings) => {
-      if (!settings.pathCompatibilityExcludePaths.includes(entry)) {
-        settings.pathCompatibilityExcludePaths = [...settings.pathCompatibilityExcludePaths, entry];
-      }
-    });
-  }
-
-  /**
-  Checks a scope and shows the result in the Problems view, narrowed to that scope.
-  */
-  public async runCheck(scope: CheckScope): Promise<void> {
-    if (!await this.vaultChecker?.check(scope)) {
-      return;
-    }
-    await this.openProblems();
-    this.getProblemsView()?.setScope(scope);
-  }
-
-  public showMessage(message: string): void {
-    this.pluginNoticeComponent.showNotice(message);
-  }
-
-  public showProblemError(error: unknown): void {
-    this.pluginNoticeComponent.showNotice(String(error));
-  }
-
-  protected override async onloadImpl(): Promise<void> {
-    const settingsComponent = this.addChild(new PluginSettingsComponent({ dataHandler: new PluginDataHandler(this), pluginEventSource: new PluginEventSourceImpl(this) }));
-    await settingsComponent.whenLoadedFromFile();
-    this.settingsComponent = settingsComponent;
-    await this.rememberWindowsVaultRoot(settingsComponent);
-    const isContinuous = (): boolean => this.pluginSettings.checkMode === CheckMode.Continuous;
-    this.linkEngine = new LinkEngine({
-      app: this.app,
-      isContinuous,
-      notify: (problems): void => {
-        this.pluginNoticeComponent.showNotice(`${String(problems.length)} link(s) just broke: ${problems.map((problem) => problem.row.link).join(', ')}`);
-      }
-    });
-    this.addChild(new LinkEngineComponent({ app: this.app, engine: this.linkEngine }));
-    this.addChild(new RenameHandlerBatchComponent({ app: this.app, engine: this.linkEngine }));
-    const syntaxCheckComponent = this.addChild(new SyntaxCheckComponent({ app: this.app, engine: this.linkEngine }));
-    const pathCompatibilityComponent = this.addChild(
-      new PathCompatibilityComponent({ app: this.app, engine: this.linkEngine, getScope: (): PathRepairScope => this.getPathRepairScope() })
-    );
-    const communityPluginComponent = this.addChild(new CommunityPluginComponent({ app: this.app, engine: this.linkEngine }));
-    const misplacedAttachmentComponent = this.addChild(
-      new MisplacedAttachmentComponent({
-        app: this.app,
-        engine: this.linkEngine,
-        getMode: (): ExternalAttachmentLinkMode => this.pluginSettings.externalAttachmentLinkMode,
-        getTreatAsAttachmentExtensions: (): readonly string[] => this.pluginSettings.treatAsAttachmentExtensions,
-        isSharedAttachmentPath: (path): boolean => this.sharedPathRuleCache.getExclusion(this.pluginSettings.sharedAttachmentPaths)(path, false)
+  protected override onloadImpl(): void {
+    const pluginSettingsComponent = this.addChild(
+      new PluginSettingsComponent({
+        // Keeps the earlier versions' settings in `data.json`, which `Vault Caretaker` imports on its first start.
+        dataHandler: new SettingsKeepingDataHandler(new PluginDataHandler(this)),
+        pluginEventSource: new PluginEventSourceImpl(this)
       })
     );
-    this.htmlCheckComponent = this.addChild(
-      new HtmlCheckComponent({
+    this.pluginSettingsComponent = pluginSettingsComponent;
+
+    // Shown while the successor is not enabled: installed but disabled, or not installed at all.
+    const pluginSuggestionComponent = this.addChild(
+      new PluginSuggestionComponent({
         app: this.app,
-        engine: this.linkEngine,
-        onStatusChanged: (): void => {
-          this.renderProblemsViews();
-        }
-      })
-    );
-    const externalUrlCheckComponent = this.addChild(
-      new ExternalUrlCheckComponent({
-        app: this.app,
-        engine: this.linkEngine,
-        getSettings: (): ExternalUrlCheckSettings => this.getExternalUrlCheckSettings(),
+        isSuggestionDeclined: (): boolean => pluginSettingsComponent.settings.isVaultCaretakerSuggestionDeclined,
         pluginNoticeComponent: this.pluginNoticeComponent,
-        userAgent: `Mozilla/5.0 (compatible; ObsidianVaultProblems/${this.manifest.version}; +https://github.com/mnaoumov/obsidian-vault-problems)`
+        pluginSettingsComponent,
+        reason: createSuggestionReason(this.manifest.name),
+        // `editAndSave`, not `setProperty`: a decline has to outlive a reload, and `setProperty` only edits
+        // the in-memory state.
+        setSuggestionDeclined: async (isDeclined): Promise<void> => {
+          await pluginSettingsComponent.editAndSave((settings) => {
+            settings.isVaultCaretakerSuggestionDeclined = isDeclined;
+          });
+        },
+        suggestedPluginId: VAULT_CARETAKER_PLUGIN_ID,
+        suggestedPluginName: VAULT_CARETAKER_PLUGIN_NAME
       })
     );
-    const checks: CheckComponents = { communityPluginComponent, externalUrlCheckComponent, htmlCheckComponent: this.htmlCheckComponent, misplacedAttachmentComponent, pathCompatibilityComponent, syntaxCheckComponent };
-    this.vaultChecker = new VaultChecker({
-      abortSignal: this.abortSignalComponent.abortSignal,
-      app: this.app,
-      engine: this.linkEngine,
-      pluginNoticeComponent: this.pluginNoticeComponent,
-      ...checks
-    });
-    this.followSettings(settingsComponent, checks);
-    const isBulkOperationCommitEnabled = (): boolean => this.pluginSettings.shouldCommitBulkOperations;
-    const bulkOperationCommitComponent = this.addChild(
-      new BulkOperationCommitComponent({ app: this.app, isEnabled: isBulkOperationCommitEnabled, pluginId: this.manifest.id, pluginNoticeComponent: this.pluginNoticeComponent })
-    );
-    async function runBulkOperation(summary: string, operation: () => Promise<void>): Promise<void> {
-      await bulkOperationCommitComponent.runBulkOperation({ operation, summary });
-    }
-    const engineForBatch = this.linkEngine;
-    this.incompatiblePathFixer = new IncompatiblePathFixer({
-      abortSignal: this.abortSignalComponent.abortSignal,
-      app: this.app,
-      beginBatch: (): () => void => engineForBatch.beginBatch(),
-      getPreservation: (): OriginalNamePreservation => ({
-        shouldAddOriginalNameAsAlias: this.pluginSettings.shouldAddOriginalNameAsAlias,
-        shouldCreateNoteToPreserveOriginalName: this.pluginSettings.shouldCreateNoteToPreserveOriginalName,
-        sidecarNoteNamePattern: this.pluginSettings.sidecarNoteNamePattern
-      }),
-      getScope: (): PathRepairScope => this.getPathRepairScope(),
-      keepPath: (path): Promise<void> => this.keepPathCompatibilityPath(path),
-      pathCompatibilityComponent,
-      pluginNoticeComponent: this.pluginNoticeComponent,
-      resourceLockComponent: this.resourceLockComponent,
-      reviewRepairs: showIncompatiblePathReviewModal,
-      runBulkOperation,
-      showNotice: (message): void => {
-        this.pluginNoticeComponent.showNotice(message);
-      }
-    });
-    const repairs = this.addChild(
-      new AutoRepairComponent({
-        app: this.app,
-        engine: this.linkEngine,
-        isEnabled: (): boolean => this.pluginSettings.isAutoRepairEnabled && isContinuous(),
-        notify: showRepairNotice.bind(undefined, this.pluginNoticeComponent),
-        resourceLockComponent: this.resourceLockComponent
-      })
-    );
-    // Obsidian's CJS declarations and CodeMirror's ESM declarations have distinct private type identities.
-    this.registerEditorExtension(castTo(repairs.extension));
-    this.problemFixes = new ProblemFixes({ addExternalUrlIgnorePattern: (pattern): Promise<void> => this.addExternalUrlIgnorePattern(pattern), app: this.app, getFolderNoteFileNames: (): readonly string[] => this.pluginSettings.folderNoteFileNames, getPathRepairScope: (): PathRepairScope => this.getPathRepairScope(), getProblems: (): readonly import('./link-model.ts').LinkProblem[] => this.getProblems(), normalizeUnicodeName: (file): Promise<UnicodeNormalizationOutcome> => pathCompatibilityComponent.normalizeUnicodeName(file), notify: showRepairNotice.bind(undefined, this.pluginNoticeComponent), repairs, runBulkOperation, shouldUseGitHistory: (): boolean => this.pluginSettings.shouldUseGitHistory });
-    const engine = this.linkEngine;
-    const diagnostics = new EditorProblems({
-      getPath: (state): null | string => state.field(castTo<StateField<MarkdownFileInfo>>(editorInfoField), false)?.file?.path ?? null,
-      getProblems: (path): readonly LinkProblem[] => engine.getProblems(path),
-      showFixes: (problem, view): void => {
-        this.showEditorFixes(problem, view);
-      },
-      subscribe: (refresh): () => void => {
-        const ref = engine.onChanged((change) => {
-          for (const path of change.sourcePaths) {
-            refresh(path);
-          }
-        });
-        return (): void => {
-          engine.offref(ref);
-        };
-      }
-    });
-    this.registerEditorExtension(castTo(diagnostics.extension));
-    this.addCommand({
-      editorCheckCallback: (checking, editor) => {
-        const problem = diagnostics.getProblemAtCursor(editor.cm);
-        if (!problem) {
-          return false;
-        }
-        if (!checking) {
-          this.showEditorFixes(problem, editor.cm);
-        }
-        return true;
-      },
-      id: 'quick-fixes-at-cursor',
-      name: 'Quick fixes at cursor'
-    });
-    this.registerView(PROBLEMS_VIEW_TYPE, (leaf) => new ProblemsView(leaf, this));
-    this.addCommand({
-      callback: () => {
-        invokeAsyncSafely(() => this.openProblems());
-      },
-      id: 'open-problems',
-      name: 'Open problems'
-    });
-    this.addRibbonIcon('list-checks', 'Open problems', () => {
-      invokeAsyncSafely(() => this.openProblems());
-    });
-    const runCheck = (scope: CheckScope): Promise<void> => this.runCheck(scope);
 
-    // `OpenDemoVaultCommandHandler` is what makes the README's first demo-vault route real: it downloads
-    // The `<plugin-id>-demo-vault.zip` attached to the GitHub release and opens it as a vault in
-    // A new window. It is not registered automatically -- a demo vault without this command can only be
-    // Reached by downloading the asset by hand. It hides itself on mobile, so no platform guard is needed.
-    await this.commandHandlerComponent.registerCommandHandlers(() => [
-      // `OpenBugReportCommandHandler` opens the bug form in `.github/ISSUE_TEMPLATE/` with the plugin version, the
-      // Obsidian version and the operating system already filled in, which is why it is registered only with the forms.
-      new OpenBugReportCommandHandler({
-        app: this.app,
-        gitHubRepo: 'mnaoumov/obsidian-vault-problems',
-        pluginId: this.manifest.id
-      }),
-      new OpenDemoVaultCommandHandler({
+    // Shown once the successor is enabled.
+    const successorEnabledComponent = this.addChild(
+      new SuccessorEnabledComponent({
         app: this.app,
         pluginId: this.manifest.id,
+        pluginName: this.manifest.name,
         pluginNoticeComponent: this.pluginNoticeComponent,
-        pluginVersion: this.manifest.version
-      }),
-      new CheckFileCommandHandler(runCheck),
-      new CheckFileInEditorCommandHandler(runCheck),
-      new CheckFolderCommandHandler(runCheck),
-      new CheckSelectedFolderCommandHandler(this.app, runCheck),
-      new CheckVaultCommandHandler(runCheck),
-      new ExportProblemsCommandHandler(() => this.exportProblems()),
-      new FixIncompatiblePathsCommandHandler(() => this.fixIncompatiblePaths()),
-      new UndoBulkOperationCommandHandler({ bulkOperationCommitComponent, isEnabled: isBulkOperationCommitEnabled })
-    ]);
-    // After the commands, so the Commands and menus section lists the context-menu ones.
+        successorPluginId: VAULT_CARETAKER_PLUGIN_ID,
+        successorPluginName: VAULT_CARETAKER_PLUGIN_NAME
+      })
+    );
+
+    const pluginSettingsTab = new PluginSettingsTab({
+      plugin: this,
+      pluginSettingsComponent,
+      pluginSuggestionComponent,
+      successorEnabledComponent
+    });
     this.addChild(
       new PluginSettingsTabComponent({
-        commandHandlerComponent: this.commandHandlerComponent,
         plugin: this,
-        pluginSettingsTab: new PluginSettingsTab({ plugin: this, pluginSettingsComponent: settingsComponent })
+        pluginSettingsTab
       })
     );
   }
-
-  /**
-  Applies a changed setting at once, whether the user changed it here or it synced from another device.
-  */
-  private followSettings(settingsComponent: PluginSettingsComponent, checks: CheckComponents): void {
-    // Copies, because the settings object is edited in place.
-    let applied = getAppliedSettings(settingsComponent.settings);
-    const apply = (): void => {
-      const previous = applied;
-      applied = getAppliedSettings(settingsComponent.settings);
-      if (applied.checkMode !== previous.checkMode) {
-        this.restartChecks(checks);
-        return;
-      }
-      if (!isDeepEqual(applied.pathRules, previous.pathRules)) {
-        checks.pathCompatibilityComponent.refresh();
-      }
-      if (!isDeepEqual(applied.attachmentRules, previous.attachmentRules)) {
-        checks.misplacedAttachmentComponent.refresh();
-      }
-      if (!isDeepEqual(applied.externalUrlRules, previous.externalUrlRules)) {
-        checks.externalUrlCheckComponent.refreshAll();
-      }
-      this.renderProblemsViews();
-    };
-    registerAsyncEvent(this, settingsComponent.on('saveSettings', apply));
-    registerAsyncEvent(this, settingsComponent.on('loadSettings', apply));
-  }
-
-  private getProblemsView(): null | ProblemsView {
-    const view = this.app.workspace.getLeavesOfType(PROBLEMS_VIEW_TYPE)[0]?.view;
-    return view instanceof ProblemsView ? view : null;
-  }
-
-  private async openProblems(): Promise<void> {
-    const leaf = this.app.workspace.getLeavesOfType(PROBLEMS_VIEW_TYPE)[0] ?? this.app.workspace.getRightLeaf(false);
-    if (!leaf) {
-      return;
-    }
-
-    await leaf.setViewState({ active: true, type: PROBLEMS_VIEW_TYPE });
-    await this.app.workspace.revealLeaf(leaf);
-  }
-
-  /**
-  On a Windows device, remembers this vault root's length in the synced settings when it is the longest Windows root seen
-  so far, so every other device judges Windows' path budget against a real Windows root.
-  */
-  private async rememberWindowsVaultRoot(settingsComponent: PluginSettingsComponent): Promise<void> {
-    const real = getDataAdapterEx(this.app).basePath.length;
-    if (getCurrentPathCompatibilityPlatform() !== PathCompatibilityPlatform.Windows || real <= settingsComponent.settings.rememberedWindowsVaultRootPathLength) {
-      return;
-    }
-    await settingsComponent.editAndSave((settings) => {
-      settings.rememberedWindowsVaultRootPathLength = Math.max(settings.rememberedWindowsVaultRootPathLength, real);
-    });
-  }
-
-  private renderProblemsViews(): void {
-    for (const leaf of this.app.workspace.getLeavesOfType(PROBLEMS_VIEW_TYPE)) {
-      if (leaf.view instanceof ProblemsView) {
-        leaf.view.render();
-      }
-    }
-  }
-
-  /**
-  A typed length wins. Otherwise the real root, or, while Windows is checked, the longest Windows root any device
-  remembered when that is longer.
-  */
-  private resolveMaxVaultRootPathLength(platforms: readonly PathCompatibilityPlatform[]): number {
-    const settings = this.pluginSettings;
-    if (settings.maxVaultRootPathLength !== 0) {
-      return settings.maxVaultRootPathLength;
-    }
-    const real = getDataAdapterEx(this.app).basePath.length;
-    return platforms.includes(PathCompatibilityPlatform.Windows) ? Math.max(real, settings.rememberedWindowsVaultRootPathLength) : real;
-  }
-
-  /**
-  Drops every problem and starts over under the current check mode: a full scan, or nothing until a check runs.
-  */
-  private restartChecks(checks: CheckComponents): void {
-    const engine = ensureNonNullable(this.linkEngine);
-    this.vaultChecker?.reset();
-    checks.misplacedAttachmentComponent.reset();
-    engine.reset();
-    engine.initialize();
-    checks.syntaxCheckComponent.refresh();
-    checks.pathCompatibilityComponent.refresh();
-    checks.communityPluginComponent.refresh();
-    checks.htmlCheckComponent.refreshAll();
-    checks.misplacedAttachmentComponent.refresh();
-    this.renderProblemsViews();
-  }
-
-  private showEditorFixes(problem: RangedLinkProblem, view: EditorView): void {
-    const snapshot = view.state.doc;
-    const path = getPath();
-    function getPath(): null | string {
-      return view.state.field(castTo<StateField<MarkdownFileInfo>>(editorInfoField), false)?.file?.path ?? null;
-    }
-    invokeAsyncSafely(async () => {
-      try {
-        const fixes = await this.problemFixes?.getFixes(problem) ?? [];
-        const position = problem.row.position;
-        if (!view.dom.isConnected || view.state.doc !== snapshot || getPath() !== path) {
-          return;
-        }
-        if (fixes.length === 0) {
-          this.pluginNoticeComponent.showNotice('No quick fix for this problem: review it by hand.');
-          return;
-        }
-        const coords = view.coordsAtPos(Math.min(position.start.offset, view.state.doc.length));
-        if (!coords) {
-          return;
-        }
-        const menu = new Menu();
-        for (const action of fixes) {
-          menu.addItem((item) =>
-            item.setTitle(action.label).onClick(() => {
-              invokeAsyncSafely(async () => {
-                try {
-                  if (view.state.doc !== snapshot || getPath() !== path) {
-                    return;
-                  }
-                  await action.run();
-                } catch (error) {
-                  this.showProblemError(error);
-                }
-              });
-            })
-          );
-        }
-        menu.showAtPosition({ x: coords.left, y: coords.bottom });
-      } catch (error) {
-        this.showProblemError(error);
-      }
-    });
-  }
 }
 
-/**
-Copies the settings that a running check has to be told about.
-*/
-function getAppliedSettings(settings: ReadonlyPluginSettings<PluginSettings>): AppliedSettings {
-  return {
-    attachmentRules: [settings.externalAttachmentLinkMode, [...settings.sharedAttachmentPaths], [...settings.treatAsAttachmentExtensions]],
-    checkMode: settings.checkMode,
-    externalUrlRules: [settings.isExternalUrlCheckEnabled, [...settings.externalUrlIgnorePatterns], { ...settings.externalUrlSeverities }],
-    pathRules: [settings.maxVaultRootPathLength, settings.rememberedWindowsVaultRootPathLength, settings.shouldCheckEveryPlatform, settings.shouldNormalizeUnicodeNames, JSON.stringify(settings.pathCompatibilityExcludePaths), ...settings.pathCompatibilityPlatforms]
-  };
+function createSuggestionReason(pluginName: string): DocumentFragment {
+  return createFragment((fragment) => {
+    appendCodeBlock(fragment, pluginName);
+    fragment.appendText(' no longer does anything: ');
+    appendCodeBlock(fragment, VAULT_CARETAKER_PLUGIN_NAME);
+    fragment.appendText(' replaced it and takes over its settings on its first start. Install it, then uninstall ');
+    appendCodeBlock(fragment, pluginName);
+    fragment.appendText('.');
+  });
 }

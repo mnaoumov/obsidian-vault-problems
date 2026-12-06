@@ -1,320 +1,60 @@
+import type { PluginSuggestionComponent } from '@mnaoumov/obsidian-lib/components/plugin-suggestion-component';
+import type { PluginSettingsTabBaseConstructorParams } from '@mnaoumov/obsidian-lib/plugin/plugin-settings-tab';
+import type { SettingEx } from '@mnaoumov/obsidian-lib/setting-ex';
 import type { SettingDefinitionItem } from 'obsidian';
 
-import { ExternalAttachmentLinkMode } from '@mnaoumov/obsidian-lib/misplaced-attachment';
-import {
-  PATH_COMPATIBILITY_PLATFORM_LABELS,
-  PATH_COMPATIBILITY_PLATFORMS
-} from '@mnaoumov/obsidian-lib/path-compatibility';
 import { PluginSettingsTabBase } from '@mnaoumov/obsidian-lib/plugin/plugin-settings-tab';
 
 import type { PluginSettings } from './plugin-settings.ts';
-import type { ReportableUrlStatus } from './url-checker.ts';
+import type { SuccessorEnabledComponent } from './successor-enabled-component.ts';
 
-import {
-  CheckMode,
-  togglePlatform,
-  UrlProblemSeverity
-} from './plugin-settings.ts';
-import {
-  REPORTABLE_URL_STATUSES,
-  URL_STATUS_LABELS
-} from './url-checker.ts';
+interface PluginSettingsTabConstructorParams extends PluginSettingsTabBaseConstructorParams<PluginSettings> {
+  readonly pluginSuggestionComponent: PluginSuggestionComponent;
+  readonly successorEnabledComponent: SuccessorEnabledComponent;
+}
 
-const SEVERITY_LABELS: Readonly<Record<UrlProblemSeverity, string>> = {
-  [UrlProblemSeverity.Error]: 'Error',
-  [UrlProblemSeverity.Off]: 'Do not report',
-  [UrlProblemSeverity.Warning]: 'Warning'
-};
-
-const SEVERITY_BY_VALUE: ReadonlyMap<string, UrlProblemSeverity> = new Map(Object.values(UrlProblemSeverity).map((severity) => [severity, severity]));
-
-const URL_STATUS_DESCRIPTIONS: Readonly<Record<ReportableUrlStatus, string>> = {
-  'gone': 'The site says the page does not exist (HTTP 404 or 410).',
-  'moved': 'The page has moved for good to another address. A quick fix puts the new address in the note.',
-  'needs-login': 'The site asks for a sign-in, or refuses automated checks (HTTP 401 or 403). The page may open fine in your browser.',
-  'not-checked': 'Addresses that were skipped: local and private network addresses, the skip list, and sites that limited the requests.',
-  'site-error': 'The site answered with an error, such as HTTP 500.',
-  'unreachable': 'No answer: the host name does not exist, the connection failed, or the site took too long. It may need a VPN or a network this device is not on.'
-};
-
-const MODE_LABELS: Readonly<Record<CheckMode, string>> = {
-  [CheckMode.Continuous]: 'Continuous',
-  [CheckMode.OnDemand]: 'On demand'
-};
-
-const EXTERNAL_ATTACHMENT_LINK_MODE_LABELS: Readonly<Record<ExternalAttachmentLinkMode, string>> = {
-  [ExternalAttachmentLinkMode.Ignore]: 'Ignore',
-  [ExternalAttachmentLinkMode.Report]: 'Report',
-  [ExternalAttachmentLinkMode.ReportUnowned]: 'Report unowned'
-};
-
-/**
-The plugin's settings; the Commands and menus section comes from the library.
-*/
+// The tab holds no settings: its only content is one banner pointing to the successor, the suggestion while the
+// successor is not enabled, and the uninstall/disable banner once it is.
 export class PluginSettingsTab extends PluginSettingsTabBase<PluginSettings> {
+  private readonly pluginSuggestionComponent: PluginSuggestionComponent;
+  private readonly successorEnabledComponent: SuccessorEnabledComponent;
+
+  public constructor(params: PluginSettingsTabConstructorParams) {
+    super(params);
+    this.pluginSuggestionComponent = params.pluginSuggestionComponent;
+    this.successorEnabledComponent = params.successorEnabledComponent;
+  }
+
   protected override getSettingDefinitionItems(): SettingDefinitionItem[] {
     return [
+      // A banner has to travel as a row: Obsidian renders the declarative definitions and never calls `display()`
+      // once `getSettingDefinitions()` is non-empty, so there is no container to write into otherwise. The row
+      // body is emptied first, leaving the Setting element as a bare host for the banner.
       this.settingEx({
-        desc: 'Continuous checks every change as you work. On demand checks nothing until you run a check command, then keeps only the listed problems up to date, which costs a big vault nothing in between.',
-        name: 'Check mode',
+        name: '',
         render: (setting) => {
-          setting.addDropdown((dropdown) => {
-            dropdown.addOptions(MODE_LABELS);
-            this.bind({ propertyName: 'checkMode', valueComponent: dropdown });
-          });
-        }
-      }),
-      this.settingEx({
-        desc: 'Follow unambiguous heading edits and cut-and-paste moves. Each repair offers undo. Turning this off keeps problems reported without changing notes. Works in continuous mode only.',
-        name: 'Automatically repair links',
-        render: (setting) => {
-          setting.addToggle((toggle) => {
-            this.bind({ propertyName: 'isAutoRepairEnabled', valueComponent: toggle });
+          this.renderBanner(setting, (containerEl) => {
+            this.pluginSuggestionComponent.renderBanner(containerEl);
           });
         },
-        visible: () => this.pluginSettingsComponent.settings.checkMode === CheckMode.Continuous
+        searchable: false,
+        visible: () => !this.successorEnabledComponent.isSuccessorEnabled()
       }),
       this.settingEx({
-        desc: 'One vault-relative path, folder or glob per line. Use * for part of a name, ** for any folders, and ? for one character.',
-        name: 'Ignore paths in Problems',
+        name: '',
         render: (setting) => {
-          setting.addMultipleText((multipleText) => {
-            this.bind({ propertyName: 'ignoredPaths', valueComponent: multipleText });
-          });
-        }
-      }),
-      this.settingEx({
-        desc: 'Hold every name to the rules of every platform at once, whatever the platform toggles below say.',
-        name: 'Path compatibility: every platform',
-        render: (setting) => {
-          setting.addToggle((toggle) => {
-            this.bind({ propertyName: 'shouldCheckEveryPlatform', valueComponent: toggle });
-          });
-        }
-      }),
-      ...PATH_COMPATIBILITY_PLATFORMS.map((platform) =>
-        this.settingEx({
-          desc: `Report every file and folder name that ${PATH_COMPATIBILITY_PLATFORM_LABELS[platform]} cannot store, for a vault synced there.`,
-          name: `Path compatibility: ${PATH_COMPATIBILITY_PLATFORM_LABELS[platform]}`,
-          render: (setting) => {
-            setting.addToggle((toggle) => {
-              this.bind({
-                componentToPluginSettingsValueConverter: (isEnabled: boolean) => togglePlatform(this.pluginSettingsComponent.settings.pathCompatibilityPlatforms, platform, isEnabled),
-                pluginSettingsToComponentValueConverter: (platforms) => platforms.includes(platform),
-                propertyName: 'pathCompatibilityPlatforms',
-                valueComponent: toggle
-              });
-            });
-          },
-          visible: () => !this.pluginSettingsComponent.settings.shouldCheckEveryPlatform
-        })
-      ),
-      this.settingEx({
-        desc: 'Report every file and folder name stored on disk in a Unicode form other than NFC, such as a letter stored as a base letter plus a combining mark. Sync, git and backup tools see the two forms as two different names. Its quick fix stores the name in NFC without renaming it in the vault, so no link changes.',
-        name: 'Unicode name form',
-        render: (setting) => {
-          setting.addToggle((toggle) => {
-            this.bind({ propertyName: 'shouldNormalizeUnicodeNames', valueComponent: toggle });
-          });
-        }
-      }),
-      this.settingEx({
-        desc: 'The length, in characters, of the deepest folder this vault is synced to. 0 uses this vault\'s own folder, or, while Windows is checked, the longest Windows vault folder any device has opened this vault from, when that is longer.',
-        name: 'Longest vault folder path',
-        render: (setting) => {
-          setting.addNumber(($number) => {
-            this.bind({ propertyName: 'maxVaultRootPathLength', valueComponent: $number });
-          });
-        }
-      }),
-      this.settingEx({
-        desc: 'The length, in characters, of the longest Windows vault folder any device has opened this vault from. Recorded on each Windows device and synced with the settings. Set it to 0 to forget it.',
-        name: 'Remembered Windows vault folder path',
-        render: (setting) => {
-          setting.addNumber(($number) => {
-            this.bind({ propertyName: 'rememberedWindowsVaultRootPathLength', valueComponent: $number });
-          });
-        }
-      }),
-      this.settingEx({
-        desc: 'What a path quick fix puts in place of each character a platform forbids. Leave empty to delete the character.',
-        name: 'Forbidden character replacement',
-        render: (setting) => {
-          setting.addText((text) => {
-            this.bind({ propertyName: 'forbiddenCharacterReplacement', shouldResetSettingWhenComponentIsEmpty: false, shouldShowPlaceholderForDefaultValues: false, valueComponent: text });
-          });
-        }
-      }),
-      this.settingEx({
-        desc: 'Per-character replacements that win over the one above, one <character>=<replacement> line each, such as ":= -", "[=(" or "?=", which deletes the character. Everything after = is the replacement, spaces included, and it must be valid in a file name on every platform.',
-        name: 'Forbidden character replacements',
-        render: (setting) => {
-          setting.addMultipleText((multipleText) => {
-            this.bind({ propertyName: 'forbiddenCharacterReplacements', valueComponent: multipleText });
-          });
-        }
-      }),
-      this.settingEx({
-        desc: 'Names in these paths are neither reported by the path checks nor renamed by Fix incompatible paths, but their links are still checked. For names another tool owns, such as a Calibre library. One plain path, glob or /regular expression/ per line.',
-        name: 'Keep names unchanged in these paths',
-        render: (setting) => {
-          setting.addMultipleText((multipleText) => {
-            this.bind({ propertyName: 'pathCompatibilityExcludePaths', valueComponent: multipleText });
-          });
-        }
-      }),
-      this.settingEx({
-        desc: 'When Fix incompatible paths renames an item, add its original name to the aliases of the note that describes it: the note itself, a folder\'s folder note, or an attachment\'s sidecar note. The original name is also written to title when the note has none.',
-        name: 'Add the original name as an alias',
-        render: (setting) => {
-          setting.addToggle((toggle) => {
-            this.bind({ propertyName: 'shouldAddOriginalNameAsAlias', valueComponent: toggle });
-          });
-        }
-      }),
-      this.settingEx({
-        desc: 'The note that carries an attachment\'s original name, beside it. Tokens: {{fileName}}, {{basename}}, {{extension}}. The default makes diagram.png answer diagram.png.md. A renamed attachment\'s sidecar note is renamed with it.',
-        name: 'Sidecar note name',
-        render: (setting) => {
-          setting.addText((text) => {
-            this.bind({ propertyName: 'sidecarNoteNamePattern', shouldResetSettingWhenComponentIsEmpty: true, valueComponent: text });
-          });
-        }
-      }),
-      this.settingEx({
-        desc: 'When a renamed folder has no folder note, or an attachment no sidecar note, create one to hold the original name. Off: nothing new appears on disk.',
-        name: 'Create a note to preserve the original name',
-        render: (setting) => {
-          setting.addToggle((toggle) => {
-            this.bind({ propertyName: 'shouldCreateNoteToPreserveOriginalName', valueComponent: toggle });
-          });
-        }
-      }),
-      this.settingEx({
-        desc: 'When the vault is in a git repository, commit each run of Fix incompatible paths and Fix all unambiguous on its own, so one git revert or the Undo a bulk operation... command undoes it. Desktop only.',
-        name: 'Commit bulk operations',
-        render: (setting) => {
-          setting.addToggle((toggle) => {
-            this.bind({ propertyName: 'shouldCommitBulkOperations', valueComponent: toggle });
-          });
-        }
-      }),
-      this.settingEx({
-        desc: 'A note linking an attachment outside its own attachment folder: report every such link, only links to an attachment no linking note owns, or none.',
-        name: 'Misplaced attachments',
-        render: (setting) => {
-          setting.addDropdown((dropdown) => {
-            dropdown.addOptions(EXTERNAL_ATTACHMENT_LINK_MODE_LABELS);
-            this.bind({ propertyName: 'externalAttachmentLinkMode', valueComponent: dropdown });
-          });
-        }
-      }),
-      this.settingEx({
-        desc: 'Folders, globs or /regular expressions/ where any note may keep attachments, one per line. A link into one of them is never reported as misplaced.',
-        name: 'Shared attachment paths',
-        render: (setting) => {
-          setting.addMultipleText((multipleText) => {
-            this.bind({ propertyName: 'sharedAttachmentPaths', valueComponent: multipleText });
-          });
-        }
-      }),
-      this.settingEx({
-        desc: 'Notes whose file name ends with one of these, one per line, are judged as attachments by the misplaced-attachment check, such as .excalidraw.md drawings.',
-        name: 'Treat as attachments',
-        render: (setting) => {
-          setting.addMultipleText((multipleText) => {
-            this.bind({ propertyName: 'treatAsAttachmentExtensions', valueComponent: multipleText });
-          });
-        }
-      }),
-      this.settingEx({
-        desc: 'The file names a folder note is stored under, one per line, such as index.md. A moved folder note is then matched by its folder\'s name when a broken link looks for candidates.',
-        name: 'Folder note file names',
-        render: (setting) => {
-          setting.addMultipleText((multipleText) => {
-            this.bind({ propertyName: 'folderNoteFileNames', valueComponent: multipleText });
-          });
-        }
-      }),
-      this.settingEx({
-        desc: 'On desktop, when a broken link\'s quick fixes are asked for, read the renames in the git history of the repository the vault is in. It is the strongest evidence of where a missing file went.',
-        name: 'Use git history for broken links',
-        render: (setting) => {
-          setting.addToggle((toggle) => {
-            this.bind({ propertyName: 'shouldUseGitHistory', valueComponent: toggle });
-          });
-        }
-      }),
-      this.settingEx({
-        desc: 'When a check command runs, also ask each website linked from the checked notes whether the page still opens. This sends a request to every site the notes link, which uses data and tells each site which of its pages the notes hold. Nothing is sent until a check command runs.',
-        name: 'Check web addresses',
-        render: (setting) => {
-          setting.addToggle((toggle) => {
-            this.bind({ propertyName: 'isExternalUrlCheckEnabled', valueComponent: toggle });
-          });
-        }
-      }),
-      ...REPORTABLE_URL_STATUSES.map((status) =>
-        this.settingEx({
-          desc: URL_STATUS_DESCRIPTIONS[status],
-          name: `Web addresses: ${URL_STATUS_LABELS[status]}`,
-          render: (setting) => {
-            setting.addDropdown((dropdown) => {
-              dropdown.addOptions(SEVERITY_LABELS);
-              this.bind({
-                componentToPluginSettingsValueConverter: (severity: string) => ({ ...this.pluginSettingsComponent.settings.externalUrlSeverities, [status]: parseSeverity(severity) }),
-                pluginSettingsToComponentValueConverter: (severities) => severities[status],
-                propertyName: 'externalUrlSeverities',
-                valueComponent: dropdown
-              });
-            });
-          },
-          visible: () => this.pluginSettingsComponent.settings.isExternalUrlCheckEnabled
-        })
-      ),
-      this.settingEx({
-        desc: 'One host name or address per line. A host name such as example.com also covers its subdomains. An address skips exactly that page; end it with * to skip every page under it.',
-        name: 'Web addresses to skip',
-        render: (setting) => {
-          setting.addMultipleText((multipleText) => {
-            this.bind({ propertyName: 'externalUrlIgnorePatterns', valueComponent: multipleText });
+          this.renderBanner(setting, (containerEl) => {
+            this.successorEnabledComponent.renderBanner(containerEl);
           });
         },
-        visible: () => this.pluginSettingsComponent.settings.isExternalUrlCheckEnabled
-      }),
-      this.settingEx({
-        desc: 'How many seconds a site has to answer before its address is reported as unreachable.',
-        name: 'Web address timeout',
-        render: (setting) => {
-          setting.addNumber(($number) => {
-            this.bind({ propertyName: 'externalUrlTimeoutInSeconds', valueComponent: $number });
-          });
-        },
-        visible: () => this.pluginSettingsComponent.settings.isExternalUrlCheckEnabled
-      }),
-      this.settingEx({
-        desc: 'How many hours an answer is reused before the site is asked again. 0 asks every time.',
-        name: 'Remember web address answers',
-        render: (setting) => {
-          setting.addNumber(($number) => {
-            this.bind({ propertyName: 'externalUrlCacheHours', valueComponent: $number });
-          });
-        },
-        visible: () => this.pluginSettingsComponent.settings.isExternalUrlCheckEnabled
-      }),
-      this.settingEx({
-        desc: 'The note Export problems writes. Each export replaces it.',
-        name: 'Report note',
-        render: (setting) => {
-          setting.addText((text) => {
-            this.bind({ propertyName: 'reportPath', shouldResetSettingWhenComponentIsEmpty: true, valueComponent: text });
-          });
-        }
+        searchable: false,
+        visible: () => this.successorEnabledComponent.isSuccessorEnabled()
       })
     ];
   }
-}
 
-function parseSeverity(value: string): UrlProblemSeverity {
-  return SEVERITY_BY_VALUE.get(value) ?? UrlProblemSeverity.Off;
+  private renderBanner(setting: SettingEx, render: (containerEl: HTMLElement) => void): void {
+    setting.settingEl.empty();
+    render(setting.settingEl);
+  }
 }

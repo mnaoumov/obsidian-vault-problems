@@ -1,11 +1,13 @@
-# Churny, runtime-generated Obsidian state.
-.obsidian/workspace*.json
+# Churny / runtime-generated Obsidian state.
+.obsidian/workspace.json
 .obsidian/hotkeys.json
 
-# Both plugins in this vault are injected at release time by obsidian-dev-toolkit: the freshly built plugin
-# Under test, and the obsidian-dev-toolkit-owned `Demo Vault Helper`, which installs, configures and enables
-# `CodeScript Toolkit` at runtime. Nothing plugin-related is committed.
-#
-# `CodeScript Toolkit` also lands here the first time you open this vault in Obsidian, which is where the
-# Demo-vault button suite picks it up from.
+# Built plugins are release-injected by archivePluginDemoVault at release time —
+# both the plugin under test AND the @mnaoumov/obsidian-dev-toolkit-owned `Demo Vault Helper`
+# bootstrap plugin (which installs, configures, and enables `CodeScript Toolkit` at
+# runtime). Nothing helper-related is committed; commit only the baked settings
+# file for the plugin under test.
 .obsidian/plugins/*
+!.obsidian/plugins/vault-problems/
+.obsidian/plugins/vault-problems/*
+!.obsidian/plugins/vault-problems/data.json

@@ -1,204 +1,236 @@
-import type { CustomArrayDict } from '@obsidian-typings/obsidian-public-latest';
+/* eslint-disable @typescript-eslint/no-extraneous-class -- Test mocks of the plugin's own sibling modules need constructor-only classes. */
 import type {
-  CachedMetadata,
-  PluginManifest,
-  Reference
+  App as AppOriginal,
+  PluginManifest
 } from 'obsidian';
 
-import { PluginNoticeComponent } from '@mnaoumov/obsidian-lib/components/plugin-notice-component';
-import {
-  PATH_COMPATIBILITY_PLATFORMS,
-  PathCompatibilityPlatform
-} from '@mnaoumov/obsidian-lib/path-compatibility';
+import { noopAsync } from '@mnaoumov/typescript-lib/function';
 import { castTo } from '@mnaoumov/typescript-lib/object-utils';
 import { ensureNonNullable } from '@mnaoumov/typescript-lib/type-guards';
-import { Plugin as ObsidianPlugin } from 'obsidian';
+import { strictProxy } from '@mnaoumov/typescript-test-toolkit/strict-proxy';
+import { Component } from 'obsidian';
+import { App } from 'obsidian-test-mocks/obsidian';
 import {
-  App,
-  Plugin as PluginHost
-} from 'obsidian-test-mocks/obsidian';
-import {
+  afterEach,
   describe,
   expect,
   it,
   vi
 } from 'vitest';
 
-import type { IncompatiblePathReviewParams } from './incompatible-path-fixer.ts';
-import type { LinkProblem } from './link-model.ts';
+import { SettingsKeepingDataHandler } from './settings-keeping-data-handler.ts';
 
+interface ComponentModuleActual {
+  readonly Component: new () => object;
+}
+
+interface PluginSuggestionComponentParams {
+  readonly isSuggestionDeclined: (this: void) => boolean;
+  readonly reason: string;
+  readonly setSuggestionDeclined: (this: void, isDeclined: boolean) => Promise<void>;
+  readonly suggestedPluginId: string;
+  readonly suggestedPluginName: string;
+}
+
+interface SuggestionSettings {
+  readonly isVaultCaretakerSuggestionDeclined: boolean;
+}
+
+// Capture the `PluginSuggestionComponent` constructor argument so the closures the plugin hands it — the
+// declined-flag getter and setter — can be invoked directly. The stub returns a fresh real `Component` so
+// the real `PluginBase` lifecycle can load it as a child without reaching the community-plugin registry.
+const { pluginSuggestionStub } = vi.hoisted(() => ({
+  pluginSuggestionStub: vi.fn<(params: PluginSuggestionComponentParams) => object>()
+}));
+
+vi.mock('@mnaoumov/obsidian-lib/components/plugin-suggestion-component', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@mnaoumov/obsidian-lib/components/plugin-suggestion-component')>();
+  const { Component: ComponentActual } = await vi.importActual<ComponentModuleActual>('obsidian');
+  // eslint-disable-next-line prefer-arrow-callback -- a vi.fn used with `new` must be a non-arrow function returning a fresh real Component.
+  pluginSuggestionStub.mockImplementation(function NamedStub() {
+    return new ComponentActual();
+  });
+  return {
+    ...actual,
+    PluginSuggestionComponent: pluginSuggestionStub
+  };
+});
+
+// --- Mocks for the plugin's OWN sibling modules (allowed: not @mnaoumov/obsidian-lib / obsidian-test-mocks) ---
+
+const hoisted = vi.hoisted(() => ({
+  pluginSettingsComponentConstructor: vi.fn(),
+  pluginSettingsTabConstructor: vi.fn(),
+  successorEnabledComponentConstructor: vi.fn()
+}));
+
+// `PluginDataHandler` and `PluginEventSourceImpl` are NOT stubbed: the `@mnaoumov/obsidian-lib` base
+// builds its own settings component out of them during `onload`, and that component really calls
+// `pluginEventSource.on`, so a bare `vi.fn()` double makes the base throw before `onloadImpl` runs.
+vi.mock('./plugin-settings-component.ts', () => ({
+  // Extends the real obsidian-test-mocks Component so the real addChild lifecycle can load it.
+  PluginSettingsComponent: class extends Component {
+    public settings: SuggestionSettings = { isVaultCaretakerSuggestionDeclined: false };
+
+    public constructor(params: unknown) {
+      super();
+      hoisted.pluginSettingsComponentConstructor(params);
+    }
+
+    public editAndSave(editor: (settings: SuggestionSettings) => void): Promise<void> {
+      editor(this.settings);
+      return noopAsync();
+    }
+  }
+}));
+
+vi.mock('./plugin-settings-tab.ts', () => ({
+  PluginSettingsTab: class {
+    public constructor(params: unknown) {
+      hoisted.pluginSettingsTabConstructor(params);
+    }
+  }
+}));
+
+vi.mock('./successor-enabled-component.ts', () => ({
+  // Extends the real obsidian-test-mocks Component so the real addChild lifecycle can load it.
+  SuccessorEnabledComponent: class extends Component {
+    public constructor(params: unknown) {
+      super();
+      hoisted.successorEnabledComponentConstructor(params);
+    }
+  }
+}));
+
+// eslint-disable-next-line import-x/first, import-x/imports-first -- vi.mock must precede imports.
 import { Plugin } from './plugin.ts';
 
-const reviewModal = vi.hoisted(() => ({
-  answer: (_params: IncompatiblePathReviewParams): Promise<null | ReadonlySet<string>> => Promise.resolve(null)
-}));
+interface SettingTabsHolder {
+  readonly settingTabs__: unknown[];
+}
 
-vi.mock('./incompatible-path-review-modal.ts', () => ({
-  showIncompatiblePathReviewModal: (params: IncompatiblePathReviewParams): Promise<null | ReadonlySet<string>> => reviewModal.answer(params)
-}));
-
-describe('VaultProblems', () => {
-  it('loads ignore settings, opens a registered sidebar from command and ribbon, and tolerates no available leaf', async () => {
-    const app = App.createConfigured__().asOriginalType__();
-    const manifest: PluginManifest = { author: 'test', description: 'test', id: 'vault-problems', minAppVersion: '1.14.5', name: 'Vault Problems', version: '0.0.0' };
-    const plugin = new Plugin(app, manifest);
-    expect(plugin.getProblems()).toEqual([]);
-    vi.spyOn(plugin, 'loadData').mockResolvedValue({ ignoredPaths: ['Folder/**'] });
-    const ribbon = vi.spyOn(plugin, 'addRibbonIcon');
-    await plugin.onload();
-    expect(plugin.pluginSettings.ignoredPaths).toEqual(['Folder/**']);
-    expect(plugin.getProblems()).toEqual([]);
-    const command = ensureNonNullable(PluginHost.fromOriginalType2__(plugin).commands__.get('open-problems'));
-    command.callback?.();
-    await new Promise<void>((resolve) => {
-      window.setTimeout(resolve, 0);
-    });
-    expect(app.workspace.getLeavesOfType('vault-problems')).toHaveLength(1);
-    ensureNonNullable(ribbon.mock.calls[0])[2](new MouseEvent('click'));
-    await new Promise<void>((resolve) => {
-      window.setTimeout(resolve, 0);
-    });
-    expect(app.workspace.getLeavesOfType('vault-problems')).toHaveLength(1);
-    vi.spyOn(app.workspace, 'getLeavesOfType').mockReturnValue([]);
-    vi.spyOn(app.workspace, 'getRightLeaf').mockReturnValue(null);
-    command.callback?.();
-    await new Promise<void>((resolve) => {
-      window.setTimeout(resolve, 0);
-    });
-    await app.vault.create('New.md', '');
-    const problem: LinkProblem = { cause: { kind: 'rename', oldPath: 'Old.md', path: 'New.md' }, message: 'Missing', row: { id: 'old', key: null, kind: 'link', link: 'Old', position: null, sourcePath: 'Source.md', target: null, targetPath: null }, status: 'new' };
-    const fixes = await plugin.problemFixes?.getFixes(problem);
-    expect(fixes?.some((fix) => fix.label.startsWith('Use New.md'))).toBe(true);
-    plugin.unload();
+function createApp(): AppOriginal {
+  const appMock = App.createConfigured__();
+  appMock.workspace.onLayoutReady = vi.fn((callback: () => void) => {
+    callback();
   });
-  it('extends the Obsidian Plugin class', () => {
-    expect(Plugin.prototype).toBeInstanceOf(ObsidianPlugin);
+  return appMock.asOriginalType__();
+}
+
+async function createLoadedPlugin(app: AppOriginal): Promise<Plugin> {
+  const plugin = new Plugin(app, createManifest());
+  await plugin.onload();
+  return plugin;
+}
+
+function createManifest(): PluginManifest {
+  return strictProxy<PluginManifest>({
+    // eslint-disable-next-line unicorn/name-replacements -- Mirrors Obsidian's `PluginManifest.dir`, which the `obsidian-lib` 11 plugin base reads on load.
+    dir: '.obsidian/plugins/vault-problems',
+    id: 'vault-problems',
+    name: 'Vault Problems',
+    version: '1.0.0'
+  });
+}
+
+afterEach(() => {
+  vi.clearAllMocks();
+});
+
+describe('Plugin', () => {
+  it('should create a plugin instance', async () => {
+    const plugin = await createLoadedPlugin(createApp());
+    expect(plugin).toBeInstanceOf(Plugin);
   });
 
-  // The plugin's own `onload` runs here, so this proves the command is registered, not only imported.
-  it('registers the Report a bug command', async () => {
-    const manifest: PluginManifest = {
-      author: 'test',
-      description: 'test',
-      id: 'test-plugin',
-      minAppVersion: '0.0.0',
-      name: 'Test Plugin',
-      version: '0.0.0'
-    };
-    const plugin = new Plugin(App.createConfigured__().asOriginalType__(), manifest);
-    await plugin.onload();
-    expect(PluginHost.fromOriginalType2__(plugin).commands__.has('report-bug')).toBe(true);
-    expect(PluginHost.fromOriginalType2__(plugin).commands__.has('sample')).toBe(false);
-    expect(PluginHost.fromOriginalType2__(plugin).commands__.has('sample-editor')).toBe(false);
-    plugin.unload();
+  it('should wire up all components in onloadImpl', async () => {
+    await createLoadedPlugin(createApp());
+    expect(hoisted.pluginSettingsComponentConstructor).toHaveBeenCalledOnce();
+    expect(hoisted.pluginSettingsTabConstructor).toHaveBeenCalledOnce();
+    expect(hoisted.successorEnabledComponentConstructor).toHaveBeenCalledOnce();
   });
 
-  it('fixes incompatible paths after the review, keeps a path for good, and commits bulk fixes through one runner', async () => {
-    const app = App.createConfigured__().asOriginalType__();
-    // Obsidian's adapter keeps each name as stored on disk here; the mock has no such index.
-    Object.assign(app.vault.adapter, { files: {} });
-    await app.vault.create('a?b.md', '');
-    await app.vault.create('N.md', 'a');
-    const manifest: PluginManifest = { author: 'test', description: 'test', id: 'vault-problems', minAppVersion: '1.14.5', name: 'Vault Problems', version: '0.0.0' };
-    const plugin = new Plugin(app, manifest);
-    vi.spyOn(plugin, 'loadData').mockResolvedValue({ pathCompatibilityPlatforms: [PathCompatibilityPlatform.Windows] });
-    vi.spyOn(plugin, 'saveData').mockResolvedValue();
-    const notice = vi.spyOn(PluginNoticeComponent.prototype, 'showNotice');
-    await plugin.onload();
-    expect(PluginHost.fromOriginalType2__(plugin).commands__.has('fix-incompatible-paths')).toBe(true);
-
-    reviewModal.answer = async (params): Promise<null | ReadonlySet<string>> => {
-      await params.keepPath('a?b.md');
-      await params.keepPath('a?b.md');
-      return null;
-    };
-    const command = ensureNonNullable(PluginHost.fromOriginalType2__(plugin).commands__.get('fix-incompatible-paths'));
-    command.callback?.();
-    command.checkCallback?.(false);
-    await vi.waitFor(() => {
-      expect(plugin.pluginSettings.pathCompatibilityExcludePaths).toEqual([String.raw`a\?b.md`]);
-    });
-
-    await plugin.settingsComponent?.editAndSave((settings) => {
-      settings.pathCompatibilityExcludePaths = [];
-    });
-    reviewModal.answer = (params): Promise<ReadonlySet<string>> => Promise.resolve(new Set(params.entries.map((entry) => entry.path)));
-    await plugin.fixIncompatiblePaths();
-    expect(app.vault.getFileByPath('a-b.md')).not.toBeNull();
-    expect(notice).toHaveBeenCalledWith('Repaired 1 incompatible path(s).');
-
-    reviewModal.answer = (): Promise<null> => Promise.reject(new Error('Review failed'));
-    await app.vault.create('c?d.md', '');
-    await plugin.fixIncompatiblePaths();
-    expect(notice).toHaveBeenCalledWith('Error: Review failed');
-
-    await plugin.problemFixes?.applyPlan({ edits: [{ after: 'b', before: 'a', path: 'N.md' }], fixes: [{ label: 'Fix', problem: castTo({}) }] });
-    expect(await app.vault.read(ensureNonNullable(app.vault.getFileByPath('N.md')))).toBe('b');
-    plugin.unload();
+  it('should keep the earlier versions\' settings in data.json for Vault Caretaker to import', async () => {
+    await createLoadedPlugin(createApp());
+    expect(hoisted.pluginSettingsComponentConstructor).toHaveBeenCalledWith(expect.objectContaining({
+      dataHandler: expect.any(SettingsKeepingDataHandler) as unknown
+    }));
   });
 
-  it('resolves the path rules and judges notes with a listed ending as attachments', async () => {
-    const app = App.createConfigured__().asOriginalType__();
-    // Obsidian's adapter keeps each name as stored on disk here; the mock has no such index.
-    Object.assign(app.vault.adapter, { files: {} });
-    await app.vault.createFolder('Elsewhere');
-    const drawing = await app.vault.create('Elsewhere/Drawing.md', '');
-    const note = await app.vault.create('Note.md', '');
-    const cache: CachedMetadata = { embeds: [{ link: 'Elsewhere/Drawing', original: '![[Elsewhere/Drawing]]', position: { end: { col: 22, line: 0, offset: 22 }, start: { col: 0, line: 0, offset: 0 } } }] };
-    vi.spyOn(app.metadataCache, 'getFileCache').mockImplementation((file) => file === note ? cache : {});
-    vi.spyOn(app.metadataCache, 'getFirstLinkpathDest').mockImplementation(() => drawing);
-    app.metadataCache.getBacklinksForFile = (): CustomArrayDict<Reference> => castTo({ keys: () => [] });
-    const manifest: PluginManifest = { author: 'test', description: 'test', id: 'vault-problems', minAppVersion: '1.14.5', name: 'Vault Problems', version: '0.0.0' };
-    const plugin = new Plugin(app, manifest);
-    const remembered = 9999;
-    vi.spyOn(app.workspace, 'onLayoutReady').mockImplementation((callback) => {
-      callback();
-    });
-    vi.spyOn(plugin, 'loadData').mockResolvedValue({ pathCompatibilityPlatforms: [PathCompatibilityPlatform.Windows], rememberedWindowsVaultRootPathLength: remembered, treatAsAttachmentExtensions: ['.md'] });
-    vi.spyOn(plugin, 'saveData').mockResolvedValue();
-    await plugin.onload();
-    plugin.linkEngine?.initialize();
-    plugin.linkEngine?.update({ kind: 'changed', path: note.path });
-    await vi.waitFor(() => {
-      expect(plugin.getProblems().map((problem) => problem.misplacedAttachment?.attachmentPath)).toContain('Elsewhere/Drawing.md');
-    });
-    expect(plugin.pluginSettings.rememberedWindowsVaultRootPathLength).toBe(remembered);
-    expect(plugin.getPathRepairScope().maxVaultRootPathLength).toBe(remembered);
-    const settingsComponent = ensureNonNullable(plugin.settingsComponent);
-    await settingsComponent.setProperty('pathCompatibilityPlatforms', [PathCompatibilityPlatform.Linux]);
-    expect(plugin.getPathRepairScope().maxVaultRootPathLength).toBeLessThan(remembered);
-    await settingsComponent.setProperty('shouldCheckEveryPlatform', true);
-    expect(plugin.getPathRepairScope().platforms).toHaveLength(PATH_COMPATIBILITY_PLATFORMS.length);
-    expect(plugin.getPathRepairScope().maxVaultRootPathLength).toBe(remembered);
-    const typedLength = 50;
-    await settingsComponent.setProperty('maxVaultRootPathLength', typedLength);
-    expect(plugin.getPathRepairScope().maxVaultRootPathLength).toBe(typedLength);
-    plugin.unload();
+  it('should add the plugin settings tab via its child component', async () => {
+    const plugin = await createLoadedPlugin(createApp());
+    expect(castTo<SettingTabsHolder>(plugin).settingTabs__).toHaveLength(1);
   });
 
-  it('shows a plugin-owned notice naming newly broken links', async () => {
-    const app = App.createConfigured__().asOriginalType__();
-    const source = await app.vault.create('Source.md', '');
-    const target = await app.vault.create('Target.md', '');
-    const cache: CachedMetadata = { frontmatterLinks: [{ key: 'related', link: 'Target', original: '[[Target]]' }] };
-    vi.spyOn(app.metadataCache, 'getFileCache').mockImplementation((file) => file === source ? cache : {});
-    vi.spyOn(app.metadataCache, 'getFirstLinkpathDest').mockImplementation(() => app.vault.getFileByPath(target.path));
-    app.metadataCache.getBacklinksForFile = (): CustomArrayDict<Reference> => castTo({ keys: () => [] });
-    const manifest: PluginManifest = {
-      author: 'test',
-      description: 'test',
-      id: 'test-plugin',
-      minAppVersion: '0.0.0',
-      name: 'Test Plugin',
-      version: '0.0.0'
-    };
-    const plugin = new Plugin(app, manifest);
+  it('should register none of its former commands, since pointing to its successor is its only job', async () => {
+    const plugin = new Plugin(createApp(), createManifest());
+    const addCommandSpy = vi.spyOn(plugin, 'addCommand');
     await plugin.onload();
-    const notice = vi.spyOn(PluginNoticeComponent.prototype, 'showNotice');
-    plugin.linkEngine?.initialize();
-    await app.fileManager.trashFile(target);
-    plugin.linkEngine?.update({ kind: 'delete', path: target.path });
-    expect(notice).toHaveBeenCalledWith('1 link(s) just broke: Target');
-    plugin.unload();
+    // The base plugin may still register commands of its own, so only this plugin's former ones are asserted.
+    const commandIds = addCommandSpy.mock.calls.map(([command]) => command.id);
+    expect(commandIds).not.toContain('check-vault');
+    expect(commandIds).not.toContain('open-problems');
+  });
+
+  it('should ask to be removed once Vault Caretaker is enabled', async () => {
+    await createLoadedPlugin(createApp());
+    expect(hoisted.successorEnabledComponentConstructor).toHaveBeenCalledWith(expect.objectContaining({
+      pluginId: 'vault-problems',
+      pluginName: 'Vault Problems',
+      successorPluginId: 'vault-caretaker',
+      successorPluginName: 'Vault Caretaker'
+    }));
+  });
+
+  it('should hand the successor-enabled component to the settings tab', async () => {
+    await createLoadedPlugin(createApp());
+    expect(hoisted.pluginSettingsTabConstructor).toHaveBeenCalledWith(expect.objectContaining({
+      successorEnabledComponent: expect.any(Component) as unknown
+    }));
+  });
+
+  it('should suggest Vault Caretaker as its successor', async () => {
+    await createLoadedPlugin(createApp());
+    expect(pluginSuggestionStub).toHaveBeenCalledOnce();
+    expect(suggestionParams().suggestedPluginId).toBe('vault-caretaker');
+    expect(suggestionParams().suggestedPluginName).toBe('Vault Caretaker');
+    const reason = suggestionParams().reason;
+    expect(reason).toBeInstanceOf(DocumentFragment);
+    const reasonFragment = castTo<DocumentFragment>(reason);
+    expect(reasonFragment.textContent).toBe(
+      'Vault Problems no longer does anything: Vault Caretaker replaced it and takes over its settings on its first start.'
+        + ' Install it, then uninstall Vault Problems.'
+    );
+  });
+
+  it('should mark the plugin names in the suggestion reason as code', async () => {
+    await createLoadedPlugin(createApp());
+    const reasonFragment = castTo<DocumentFragment>(suggestionParams().reason);
+    const codeTexts = [...reasonFragment.querySelectorAll('code')].map((codeEl) => codeEl.textContent);
+    expect(codeTexts).toEqual(['Vault Problems', 'Vault Caretaker', 'Vault Problems']);
+  });
+
+  it('should hand the suggestion component to the settings tab', async () => {
+    await createLoadedPlugin(createApp());
+    expect(hoisted.pluginSettingsTabConstructor).toHaveBeenCalledWith(expect.objectContaining({
+      pluginSuggestionComponent: castTo<object>(ensureNonNullable(pluginSuggestionStub.mock.results[0]).value)
+    }));
+  });
+
+  it('should report the suggestion as not declined until the user says otherwise', async () => {
+    await createLoadedPlugin(createApp());
+    expect(suggestionParams().isSuggestionDeclined()).toBe(false);
+  });
+
+  it('should remember a declined suggestion in its own settings', async () => {
+    await createLoadedPlugin(createApp());
+    const params = suggestionParams();
+    await params.setSuggestionDeclined(true);
+    expect(params.isSuggestionDeclined()).toBe(true);
   });
 });
+
+function suggestionParams(): PluginSuggestionComponentParams {
+  return ensureNonNullable(pluginSuggestionStub.mock.calls[0])[0];
+}
+/* eslint-enable @typescript-eslint/no-extraneous-class -- End of test file. */

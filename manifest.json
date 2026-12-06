@@ -1,7 +1,7 @@
 {
   "author": "mnaoumov",
   "authorUrl": "https://github.com/mnaoumov/",
-  "description": "Catches a broken link or a broken frontmatter the moment it breaks, fixes what is unambiguous, and lists every vault problem in one view with quick fixes.",
+  "description": "Deprecated: install Vault Caretaker instead. Points to it and does nothing else.",
   "fundingUrl": "https://www.buymeacoffee.com/mnaoumov",
   "id": "vault-problems",
   "isDesktopOnly": false,
