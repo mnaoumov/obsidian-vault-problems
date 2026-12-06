@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 2.0.0
+
+This release has 1 breaking change.
+
+### Breaking changes
+
+- `Vault Problems` is now `Vault Caretaker`: this plugin only suggests installing it, then offers to uninstall or disable itself. Every check, the Problems view and every command are gone. `Vault Caretaker` imports the settings of `Vault Problems` on its first start, and this release keeps them in `data.json` until then.
+
 ## 1.1.0
 
 This release has 2 new features, 2 fixes and 6 documentation changes. 8 maintenance commits (tests, build, CI, refactoring, dependencies) are not listed.

@@ -1,6 +1,6 @@
 {
   "name": "vault-problems",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "description": "Deprecated: install Vault Caretaker instead. Points to it and does nothing else.",
   "keywords": [],
   "homepage": "https://github.com/mnaoumov/obsidian-vault-problems#readme",
