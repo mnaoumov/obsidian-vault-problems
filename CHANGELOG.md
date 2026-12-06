@@ -1,5 +1,13 @@
 # CHANGELOG
 
+## 2.0.1
+
+This release has 1 fix. 1 maintenance commit (tests, build, CI, refactoring, dependencies) is not listed.
+
+### Fixed
+
+- offer only Uninstall once `Vault Caretaker` is enabled
+
 ## 2.0.0
 
 This release has 1 breaking change.
