@@ -6,9 +6,9 @@
 
 **Once `Vault Caretaker` is enabled**, `Vault Problems` has nothing left to offer, so the notice asks you to remove it:
 
-> `Vault Caretaker` is enabled and replaces `Vault Problems`, which no longer does anything. Uninstall it, or disable it if you want to keep the files.
+> `Vault Caretaker` is enabled and replaces `Vault Problems`, which no longer does anything. Uninstall it.
 >
-> **Uninstall** | **Disable**
+> **Uninstall**
 
 There is no "not now" on that one: staying installed beside its successor does nothing for you.
 
